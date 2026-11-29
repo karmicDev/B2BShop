@@ -19,3 +19,6 @@
 *.db-shm
 *.db-wal
 *.db-journal
+
+# local agent runner
+.agent/
