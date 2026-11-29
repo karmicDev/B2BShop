@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using B2BShop.Api.Auth;
+using B2BShop.Api.Contracts;
+using B2BShop.Api.Models;
 using Microsoft.AspNetCore.Authentication.BearerToken;
 
 namespace B2BShop.Api.Tests;
@@ -16,7 +18,7 @@ public class BearerAuthTests
     {
         await using var factory = new ShopApiFactory();
         await factory.StartDatabaseAsync();
-        await factory.InitializeDatabaseAsync();
+        await factory.InitializeDatabaseAsync(new Product(1, "Water", 250));
         var (client, tokens) = await factory.CreateBearerClientAsync();
         using var _ = client;
 
@@ -35,7 +37,7 @@ public class BearerAuthTests
         Assert.Equal("ios-user@example.com", me.Email);
         Assert.Empty(me.Roles);
 
-        using var cart = await client.PostAsync("/api/carts", null);
+        using var cart = await client.PostAsJsonAsync("/api/carts", new CreateCartRequest(factory.TestPlaceId));
         Assert.Equal(HttpStatusCode.Created, cart.StatusCode);
     }
 

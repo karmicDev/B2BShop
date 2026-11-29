@@ -84,4 +84,28 @@ public class MenuModelTests
         Assert.Null(product.Description);
         Assert.Null(product.ImageUrl);
     }
+
+    [Fact]
+    public void Place_SetsDeliveryTermsAndAcceptsOrdersByDefault()
+    {
+        var place = TestData.Place();
+        Assert.True(place.IsAcceptingOrders);
+
+        place.SetDeliveryTerms(minimumOrderInCents: 1500, deliveryFeeInCents: 0);
+
+        Assert.Equal(1500, place.MinimumOrderInCents);
+        Assert.Equal(0, place.DeliveryFeeInCents);
+    }
+
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(0, -1)]
+    public void Place_RejectsNegativeDeliveryTerms(int minimumOrder, int deliveryFee)
+    {
+        var place = TestData.Place();
+        place.SetDeliveryTerms(1000, 200);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => place.SetDeliveryTerms(minimumOrder, deliveryFee));
+        Assert.Equal((1000, 200), (place.MinimumOrderInCents, place.DeliveryFeeInCents));
+    }
 }

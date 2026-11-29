@@ -13,6 +13,7 @@ builder.Services.AddDbContext<ShopDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("ShopDatabase")));
 
 builder.Services.AddScoped<CartService>();
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<PlaceService>();
 builder.Services.AddScoped<MenuService>();
 

@@ -13,8 +13,8 @@ Every ticket must also meet the Definition of Done in `AGENTS.md`, which include
 | [BS-006](BS-006.md) | Menu model: categories; products belong to a place (migration, D5) | L | done |
 | [BS-007](BS-007.md) | `GET /api/places/{id}/menu` | M | done |
 | [BS-008](BS-008.md) | Option groups and choices, selection validation (unit tests) | L | done |
-| [BS-009](BS-009.md) | Cart per place with configured lines and configuration key | L | |
-| [BS-010](BS-010.md) | Pricing: subtotal, delivery fee, minimum order | M | |
+| [BS-009](BS-009.md) | Cart per place with configured lines and configuration key | L | done |
+| [BS-010](BS-010.md) | Pricing: subtotal, delivery fee, minimum order | M | done |
 | BS-011 | Checkout: orders with snapshot and Idempotency-Key | L | |
 | BS-012 | Order status state machine and endpoints | M | |
 | BS-013 | Nearby places and delivery radius check | M | |

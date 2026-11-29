@@ -92,27 +92,39 @@ namespace B2BShop.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<int>("PlaceId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("UserId")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId");
+                    b.HasIndex("PlaceId");
+
+                    b.HasIndex("UserId", "PlaceId")
+                        .IsUnique();
 
                     b.ToTable("Carts");
                 });
 
-            modelBuilder.Entity("B2BShop.Api.Models.CartItem", b =>
+            modelBuilder.Entity("B2BShop.Api.Models.CartLine", b =>
                 {
-                    b.Property<int>("Id")
+                    b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("integer");
+                        .HasColumnType("uuid");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+                    b.Property<DateTimeOffset>("AddedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("CartId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("ConfigurationKey")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<int>("ProductId")
                         .HasColumnType("integer");
@@ -125,10 +137,28 @@ namespace B2BShop.Api.Migrations
 
                     b.HasIndex("ProductId");
 
-                    b.HasIndex("CartId", "ProductId")
+                    b.HasIndex("CartId", "ProductId", "ConfigurationKey")
                         .IsUnique();
 
-                    b.ToTable("CartItems");
+                    b.ToTable("CartLines", t =>
+                        {
+                            t.HasCheckConstraint("CK_CartLines_Quantity", "\"Quantity\" BETWEEN 1 AND 99");
+                        });
+                });
+
+            modelBuilder.Entity("B2BShop.Api.Models.CartLineChoice", b =>
+                {
+                    b.Property<Guid>("CartLineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("OptionChoiceId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("CartLineId", "OptionChoiceId");
+
+                    b.HasIndex("OptionChoiceId");
+
+                    b.ToTable("CartLineChoices");
                 });
 
             modelBuilder.Entity("B2BShop.Api.Models.MenuCategory", b =>
@@ -239,6 +269,17 @@ namespace B2BShop.Api.Migrations
                         .HasColumnType("integer");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("DeliveryFeeInCents")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsAcceptingOrders")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<int>("MinimumOrderInCents")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -455,19 +496,27 @@ namespace B2BShop.Api.Migrations
 
             modelBuilder.Entity("B2BShop.Api.Models.Cart", b =>
                 {
+                    b.HasOne("B2BShop.Api.Models.Place", "Place")
+                        .WithMany()
+                        .HasForeignKey("PlaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
                     b.HasOne("B2BShop.Api.Models.ApplicationUser", "User")
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.Navigation("Place");
+
                     b.Navigation("User");
                 });
 
-            modelBuilder.Entity("B2BShop.Api.Models.CartItem", b =>
+            modelBuilder.Entity("B2BShop.Api.Models.CartLine", b =>
                 {
                     b.HasOne("B2BShop.Api.Models.Cart", "Cart")
-                        .WithMany("Items")
+                        .WithMany("Lines")
                         .HasForeignKey("CartId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -481,6 +530,23 @@ namespace B2BShop.Api.Migrations
                     b.Navigation("Cart");
 
                     b.Navigation("Product");
+                });
+
+            modelBuilder.Entity("B2BShop.Api.Models.CartLineChoice", b =>
+                {
+                    b.HasOne("B2BShop.Api.Models.CartLine", null)
+                        .WithMany("Choices")
+                        .HasForeignKey("CartLineId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("B2BShop.Api.Models.OptionChoice", "OptionChoice")
+                        .WithMany()
+                        .HasForeignKey("OptionChoiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("OptionChoice");
                 });
 
             modelBuilder.Entity("B2BShop.Api.Models.MenuCategory", b =>
@@ -636,7 +702,12 @@ namespace B2BShop.Api.Migrations
 
             modelBuilder.Entity("B2BShop.Api.Models.Cart", b =>
                 {
-                    b.Navigation("Items");
+                    b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("B2BShop.Api.Models.CartLine", b =>
+                {
+                    b.Navigation("Choices");
                 });
 
             modelBuilder.Entity("B2BShop.Api.Models.MenuCategory", b =>
