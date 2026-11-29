@@ -1,8 +1,5 @@
 # B2BShop – Specification
 
-Status: DRAFT (29.11.2026). Decisions marked **OPEN** are Michael's to make.
-The "Why" lines are first drafts; Michael rewrites them in his own words.
-
 ## 1. Goal
 
 A solid ordering backend for many providers (restaurants, bakeries, shops), and a native
@@ -128,7 +125,7 @@ Errors: Problem Details. Documentation: built-in OpenAPI document at `/openapi/v
 | D8 | Payment | Out of scope, orders are "pay on delivery" | **OPEN** |
 | D9 | Repo name | Keep `B2BShop` | **OPEN** |
 
-Why D1 (draft): the ordering rules (options, prices, minimum order) must be enforced where
+Why D1: the ordering rules (options, prices, minimum order) must be enforced where
 nobody can bypass them, and a basket that survives reinstalling the app or switching device
 is what real delivery apps do.
 
