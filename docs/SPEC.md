@@ -123,7 +123,7 @@ Errors: Problem Details. Documentation: built-in OpenAPI document at `/openapi/v
 | D5 | Existing global products | Migration moves them to a demo place; no global products afterwards | **Decided** (29.11.) |
 | D6 | Delivery radius | Checked at checkout using the place and delivery coordinates | **OPEN** |
 | D7 | B2B angle | Out of scope for now (no company accounts, no customer-specific prices) | **OPEN** |
-| D8 | Payment | Out of scope, orders are "pay on delivery" | **OPEN** |
+| D8 | Payment | Out of scope, orders are "pay on delivery" (BS-011 is built on this assumption) | **OPEN** |
 | D9 | Repo name | Keep `B2BShop` | **OPEN** |
 | D10 | Carts from before BS-009 | Migration deletes them; carts are short-lived and there is no production data | **Decided** (29.11.) |
 

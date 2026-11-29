@@ -16,6 +16,7 @@ builder.Services.AddScoped<CartService>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<PlaceService>();
 builder.Services.AddScoped<MenuService>();
+builder.Services.AddScoped<OrderService>();
 
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -59,5 +60,6 @@ app.MapGet("/", () => "Hello World!").ExcludeFromDescription();
 app.MapAuthEndpoints();
 app.MapCartEndpoints();
 app.MapPlaceEndpoints();
+app.MapOrderEndpoints();
 
 app.Run();

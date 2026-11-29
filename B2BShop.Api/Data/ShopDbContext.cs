@@ -20,6 +20,12 @@ public class ShopDbContext : IdentityDbContext<ApplicationUser>
 
     public DbSet<CartLineChoice> CartLineChoices => Set<CartLineChoice>();
 
+    public DbSet<Order> Orders => Set<Order>();
+
+    public DbSet<OrderLine> OrderLines => Set<OrderLine>();
+
+    public DbSet<OrderLineChoice> OrderLineChoices => Set<OrderLineChoice>();
+
     public DbSet<Place> Places => Set<Place>();
 
     public DbSet<MenuCategory> MenuCategories => Set<MenuCategory>();
@@ -145,6 +151,44 @@ public class ShopDbContext : IdentityDbContext<ApplicationUser>
                 .WithMany()
                 .HasForeignKey(c => c.OptionChoiceId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<Order>(order =>
+        {
+            order.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(o => o.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            order.HasOne<Place>()
+                .WithMany()
+                .HasForeignKey(o => o.PlaceId)
+                .OnDelete(DeleteBehavior.Restrict);
+            order.Property(o => o.Status).HasConversion<string>().HasMaxLength(30);
+            order.Property(o => o.PlaceName).HasMaxLength(200);
+            order.Property(o => o.Note).HasMaxLength(Order.MaxNoteLength);
+            order.Property(o => o.IdempotencyKey).HasMaxLength(Order.MaxIdempotencyKeyLength);
+            order.Property(o => o.RequestHash).HasMaxLength(64);
+            // The same key from the same user can never create a second order, even in parallel.
+            order.HasIndex(o => new { o.UserId, o.IdempotencyKey }).IsUnique();
+            order.HasIndex(o => new { o.UserId, o.PlacedAt });
+            order.OwnsOne(o => o.DeliveryAddress, address => address.OwnsOne(a => a.Location));
+            order.Navigation(o => o.DeliveryAddress).IsRequired();
+            order.HasMany(o => o.Lines)
+                .WithOne()
+                .HasForeignKey(line => line.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<OrderLine>(line =>
+        {
+            line.Property(l => l.ProductName).HasMaxLength(200);
+            line.HasMany(l => l.Choices)
+                .WithOne()
+                .HasForeignKey(choice => choice.OrderLineId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<OrderLineChoice>(choice =>
+        {
+            choice.HasKey(c => new { c.OrderLineId, c.OptionChoiceId });
+            choice.Property(c => c.Name).HasMaxLength(100);
         });
     }
 }
