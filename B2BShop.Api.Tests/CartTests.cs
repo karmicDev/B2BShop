@@ -11,544 +11,538 @@ namespace B2BShop.Api.Tests;
 
 public class CartTests
 {
-    [Fact]
-    public async Task CreateCart_CanBeRetrievedAsEmptyCart()
+    private static async Task<(ShopApiFactory Factory, HttpClient Client, TestMenu Menu)> StartAsync(
+        Action<Place>? configurePlace = null)
     {
-        // Arrange
-        await using var factory = new ShopApiFactory();
+        var factory = new ShopApiFactory();
         await factory.StartDatabaseAsync();
-        await factory.InitializeDatabaseAsync(new Product(2, "Apple Juice", 249));
-        using var client = await factory.CreateAuthenticatedClientAsync();
+        await factory.InitializeDatabaseAsync();
+        var menu = await TestMenu.SeedAsync(factory, configurePlace);
+        var client = await factory.CreateAuthenticatedClientAsync();
+        return (factory, client, menu);
+    }
 
-        // Act
-        using var createResponse =  await client.PostAsync("api/carts", null);
+    private static async Task<CartResponse> CreateCartAsync(HttpClient client, int placeId)
+    {
+        using var response = await client.PostAsJsonAsync("/api/carts", new CreateCartRequest(placeId));
+        Assert.True(response.StatusCode is HttpStatusCode.Created or HttpStatusCode.OK,
+            $"Create cart returned {(int)response.StatusCode}.");
+        return (await response.Content.ReadFromJsonAsync<CartResponse>())!;
+    }
 
-        // Assert
-        Assert.Equal(
-            HttpStatusCode.Created,
-            createResponse.StatusCode);
+    private static Task<HttpResponseMessage> AddAsync(
+        HttpClient client, Guid cartId, int productId, int quantity, params int[] choiceIds) =>
+        client.PostAsJsonAsync($"/api/carts/{cartId}/lines", new AddCartLineRequest(productId, quantity, choiceIds));
 
-        var location = createResponse.Headers.Location;
-        Assert.NotNull(location);
-
-        using var response = await client.GetAsync(location);
-
+    private static async Task<CartResponse> AddOkAsync(
+        HttpClient client, Guid cartId, int productId, int quantity, params int[] choiceIds)
+    {
+        using var response = await AddAsync(client, cartId, productId, quantity, choiceIds);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<CartResponse>())!;
+    }
 
-        var cart = await response.Content.ReadFromJsonAsync<CartResponse>();
-        Assert.NotNull(cart);
-        Assert.NotEqual(Guid.Empty, cart.Id);
-        Assert.Empty(cart.Items);
-        Assert.Equal(0L, cart.TotalPriceInCents);
+    private static async Task<CartResponse> GetCartAsync(HttpClient client, Guid cartId) =>
+        (await client.GetFromJsonAsync<CartResponse>($"/api/carts/{cartId}"))!;
+
+    private static async Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string? detail = null)
+    {
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        Assert.False(string.IsNullOrWhiteSpace(problem?.Detail));
+        if (detail is not null)
+        {
+            Assert.Equal(detail, problem!.Detail);
+        }
+    }
+
+    // ---------- Creating and finding carts ----------
+
+    [Fact]
+    public async Task CreateCart_IsGetOrCreatePerPlace()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _ = factory;
+        using var __ = client;
+
+        using var first = await client.PostAsJsonAsync("/api/carts", new CreateCartRequest(menu.PlaceId));
+        using var second = await client.PostAsJsonAsync("/api/carts", new CreateCartRequest(menu.PlaceId));
+
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        var created = await first.Content.ReadFromJsonAsync<CartResponse>();
+        var again = await second.Content.ReadFromJsonAsync<CartResponse>();
+        Assert.Equal(created!.Id, again!.Id);
+        Assert.Equal($"/api/carts/{created.Id}", first.Headers.Location?.OriginalString);
+
+        Assert.Equal("Bella Pizza", created.PlaceName);
+        Assert.Empty(created.Lines);
+
+        var byPlace = await client.GetFromJsonAsync<CartResponse>($"/api/carts?placeId={menu.PlaceId}");
+        Assert.Equal(created.Id, byPlace!.Id);
+
+        using var otherPlace = await client.GetAsync("/api/carts?placeId=4711");
+        await AssertProblemAsync(otherPlace, HttpStatusCode.NotFound, "Cart not found.");
     }
 
     [Fact]
-    public async Task SetCartItem_RepeatedRequestKeepsQuantityAndTotal()
+    public async Task CreateCart_UnknownPlaceReturnsNotFound()
     {
-        // Arrange
-        await using var factory = new ShopApiFactory();
-        await factory.StartDatabaseAsync();
-        await factory.InitializeDatabaseAsync(new Product(2, "Apple Juice", 249));
-        using var client = await factory.CreateAuthenticatedClientAsync();
-        using var createResponse = await client.PostAsync("api/carts", null);
-        
-        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
-        var location = createResponse.Headers.Location;
-        var itemUrl =$"{location}/items/2";
-        
-        // Act
-        using var firstResponse = await client.PutAsJsonAsync(
-            itemUrl, new SetCartItemRequest(2));
-        using var secondResponse = await client.PutAsJsonAsync(
-            itemUrl, new SetCartItemRequest(2));
-        
-        // Assert
-        Assert.Equal(HttpStatusCode.NoContent, firstResponse.StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, secondResponse.StatusCode);
-        
-        using var getResponse = await client.GetAsync(location);
-        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
-        
-        var cart = await getResponse.Content.ReadFromJsonAsync<CartResponse>();
-        Assert.NotNull(cart);
-        
-        var item = Assert.Single(cart.Items);
-        
-        Assert.Equal(2, item.ProductId);
-        Assert.Equal("Apple Juice", item.Name);
-        Assert.Equal(2, item.Quantity);
-        Assert.Equal(249, item.UnitPriceInCents);
-        Assert.Equal(498L, item.TotalPriceInCents);
-        Assert.Equal(498L, cart.TotalPriceInCents);
+        var (factory, client, _) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+
+        using var response = await client.PostAsJsonAsync("/api/carts", new CreateCartRequest(4711));
+
+        await AssertProblemAsync(response, HttpStatusCode.NotFound, "Place not found.");
+    }
+
+    [Fact]
+    public async Task CreateCart_ConcurrentRequestsCreateOneCart()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ =>
+            client.PostAsJsonAsync("/api/carts", new CreateCartRequest(menu.PlaceId))));
+
+        var carts = new List<CartResponse>();
+        foreach (var response in responses)
+        {
+            using (response)
+            {
+                Assert.True(response.StatusCode is HttpStatusCode.Created or HttpStatusCode.OK);
+                carts.Add((await response.Content.ReadFromJsonAsync<CartResponse>())!);
+            }
+        }
+
+        Assert.Single(carts.Select(cart => cart.Id).Distinct());
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.Created));
+    }
+
+    // ---------- Adding lines ----------
+
+    [Fact]
+    public async Task AddLine_MergesEqualConfigurations()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+
+        await AddOkAsync(client, cart.Id, menu.PizzaId, 1, menu.Large, menu.Cheese, menu.Olives);
+        // Same choices in another order: merged.
+        await AddOkAsync(client, cart.Id, menu.PizzaId, 2, menu.Olives, menu.Large, menu.Cheese);
+        // Different choices: a new line.
+        await AddOkAsync(client, cart.Id, menu.PizzaId, 1, menu.Large);
+        await AddOkAsync(client, cart.Id, menu.WaterId, 1);
+        var result = await AddOkAsync(client, cart.Id, menu.WaterId, 4);
+
+        Assert.Equal(3, result.Lines.Count);
+        var loaded = result.Lines[0];
+        Assert.Equal("Margherita", loaded.ProductName);
+        Assert.Equal(3, loaded.Quantity);
+        Assert.Equal(["Large", "Cheese", "Olives"], loaded.Choices.Select(c => c.Name));
+        Assert.Equal(1, result.Lines[1].Quantity);
+        Assert.Equal(["Large"], result.Lines[1].Choices.Select(c => c.Name));
+        Assert.Equal(("Water", 5), (result.Lines[2].ProductName, result.Lines[2].Quantity));
+    }
+
+    [Fact]
+    public async Task AddLine_MergedQuantityAbove99ReturnsBadRequest()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+        await AddOkAsync(client, cart.Id, menu.WaterId, 98);
+
+        using var tooMany = await AddAsync(client, cart.Id, menu.WaterId, 2);
+        var exactly99 = await AddOkAsync(client, cart.Id, menu.WaterId, 1);
+
+        await AssertProblemAsync(tooMany, HttpStatusCode.BadRequest, "Quantity must be between 1 and 99.");
+        Assert.Equal(99, Assert.Single(exactly99.Lines).Quantity);
     }
 
     [Theory]
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(100)]
-    public async Task SetCartItem_InvalidQuantityReturnsBadRequest(int quantity)
+    public async Task AddLine_InvalidQuantityReturnsBadRequest(int quantity)
     {
-        // Arrange
-        await using var factory = new ShopApiFactory();
-        await factory.StartDatabaseAsync();
-        await factory.InitializeDatabaseAsync(new Product(2, "Apple Juice", 249));
-        using var client = await factory.CreateAuthenticatedClientAsync();
-        using var createResponse = await client.PostAsync("api/carts", null);
-        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
-        
-        var location = createResponse.Headers.Location;
-        Assert.NotNull(location);
-        
-        // Act
-        using var response = await client.PutAsJsonAsync(
-            $"{location}/items/2",
-            new SetCartItemRequest(quantity));
-        
-        // Assert
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        
-        using var getResponse = await client.GetAsync(location);
-        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
-        
-        var cart = await getResponse.Content.ReadFromJsonAsync<CartResponse>();
-        
-        Assert.NotNull(cart);
-        Assert.Empty(cart.Items);
-        Assert.Equal(0L, cart.TotalPriceInCents);
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+
+        using var response = await AddAsync(client, cart.Id, menu.WaterId, quantity);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest);
+        Assert.Empty((await GetCartAsync(client, cart.Id)).Lines);
     }
 
     [Fact]
-    public async Task SetCartItem_UnknownCartReturnsNotFound()
+    public async Task AddLine_InvalidOptionsReturnBadRequest()
     {
-        // Arrange
-        await using var factory = new ShopApiFactory();
-        await factory.StartDatabaseAsync();
-        await factory.InitializeDatabaseAsync(new Product(2, "Apple Juice", 249));
-        using var client = await factory.CreateAuthenticatedClientAsync();
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
 
-        // Act
-        var unknownCartId = Guid.NewGuid();
+        (int[] Choices, string Detail)[] cases =
+        [
+            ([], "'Size' needs at least 1 choice(s)."),
+            ([menu.Small, menu.Large], "'Size' allows at most 1 choice(s)."),
+            ([menu.Medium, menu.Cheese, menu.Mushrooms, menu.Olives, menu.Basil], "'Extras' allows at most 3 choice(s)."),
+            ([menu.Medium, menu.Cheese, menu.Cheese], $"Choice {menu.Cheese} was selected more than once."),
+            ([menu.Medium, 999_999], "Choice 999999 does not belong to this product.")
+        ];
 
-        using var response = await client.PutAsJsonAsync(
-            $"/api/carts/{unknownCartId}/items/2",
-            new SetCartItemRequest(2));
+        foreach (var (choices, detail) in cases)
+        {
+            using var response = await AddAsync(client, cart.Id, menu.PizzaId, 1, choices);
+            await AssertProblemAsync(response, HttpStatusCode.BadRequest, detail);
+        }
 
-        // Assert
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        using var waterWithChoice = await AddAsync(client, cart.Id, menu.WaterId, 1, menu.Cheese);
+        await AssertProblemAsync(waterWithChoice, HttpStatusCode.BadRequest,
+            $"Choice {menu.Cheese} does not belong to this product.");
 
-        var error = await response.Content.ReadFromJsonAsync<ProblemDetails>();
-
-        Assert.NotNull(error);
-        Assert.Equal("Cart not found.", error.Detail);
+        Assert.Empty((await GetCartAsync(client, cart.Id)).Lines);
     }
 
     [Fact]
-    public async Task SetCartItem_UnknownProductReturnsNotFound()
+    public async Task AddLine_UnavailableProductOrChoiceReturnsBadRequest()
     {
-        // Arrange
-        await using var factory = new ShopApiFactory();
-        await factory.StartDatabaseAsync();
-        await factory.InitializeDatabaseAsync(new Product(2, "Apple Juice", 249));
-        using var client = await factory.CreateAuthenticatedClientAsync();
-        
-        // Act
-        using var createResponse = await client.PostAsync("api/carts", null);
-        
-        // Assert
-        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
-        
-        var location = createResponse.Headers.Location;
-        Assert.NotNull(location);
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+        await ChangeMenuAsync(factory, db =>
+        {
+            db.OptionChoices.Single(c => c.Id == menu.Mushrooms).SetAvailability(false);
+            db.Products.Single(p => p.Id == menu.WaterId).SetAvailability(false);
+        });
 
-        using var response = await client.PutAsJsonAsync($"{location}/items/999",
-            new SetCartItemRequest(2));
-        
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        
-        var error = await response.Content.ReadFromJsonAsync<ProblemDetails>();
-        Assert.NotNull(error);
-        Assert.Equal("Product not found.", error.Detail);
-        
-        using var getResponse = await client.GetAsync(location);
-        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
-        
-        var cart = await getResponse.Content.ReadFromJsonAsync<CartResponse>();
-        
-        Assert.NotNull(cart);
-        Assert.Empty(cart.Items);
-        Assert.Equal(0L, cart.TotalPriceInCents);
-    }
-    
-    [Fact]
-    public async Task SetCartItem_ConcurrentRequestsForSameProduct_DoNotCreateDuplicateItems()
-    {
-        // Arrange
-        await using var factory = new ShopApiFactory();
-        await factory.StartDatabaseAsync();
-        await factory.InitializeDatabaseAsync(new Product(2, "Apple Juice", 249));
-        using var client = await factory.CreateAuthenticatedClientAsync();
+        using var mushrooms = await AddAsync(client, cart.Id, menu.PizzaId, 1, menu.Medium, menu.Mushrooms);
+        using var water = await AddAsync(client, cart.Id, menu.WaterId, 1);
 
-        using var createResponse =
-            await client.PostAsync("/api/carts", null);
-
-        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
-
-        var location = createResponse.Headers.Location;
-        Assert.NotNull(location);
-
-        var itemUrl = $"{location}/items/2";
-
-        // Act
-        var firstTask = client.PutAsJsonAsync(
-            itemUrl, new SetCartItemRequest(2));
-
-        var secondTask = client.PutAsJsonAsync(
-            itemUrl, new SetCartItemRequest(2));
-
-        await Task.WhenAll(firstTask, secondTask);
-
-        using var firstResponse = await firstTask;
-        using var secondResponse = await secondTask;
-
-        // Assert
-        Assert.Equal(HttpStatusCode.NoContent, firstResponse.StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, secondResponse.StatusCode);
-
-        using var getResponse = await client.GetAsync(location);
-
-        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
-
-        var cart = await getResponse.Content
-            .ReadFromJsonAsync<CartResponse>();
-
-        Assert.NotNull(cart);
-
-        var item = Assert.Single(cart.Items);
-
-        Assert.Equal(2, item.ProductId);
-        Assert.Equal("Apple Juice", item.Name);
-        Assert.Equal(2, item.Quantity);
-        Assert.Equal(249, item.UnitPriceInCents);
-        Assert.Equal(498L, item.TotalPriceInCents);
-        Assert.Equal(498L, cart.TotalPriceInCents);
+        await AssertProblemAsync(mushrooms, HttpStatusCode.BadRequest, "'Mushrooms' is currently not available.");
+        await AssertProblemAsync(water, HttpStatusCode.BadRequest, "'Water' is currently not available.");
     }
 
     [Fact]
-    public async Task IncrementCartItem_TenConcurrentRequestsProduceQuantityTen()
+    public async Task AddLine_ProductOfOtherPlaceReturnsBadRequest()
     {
-        // Arrange
-        await using var factory = new ShopApiFactory();
-        await factory.StartDatabaseAsync();
-        await factory.InitializeDatabaseAsync(new Product(2, "Apple Juice", 249));
-        using var client = await factory.CreateAuthenticatedClientAsync();
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
 
-        using var createResponse =
-            await client.PostAsync("/api/carts", null);
+        using var response = await AddAsync(client, cart.Id, menu.OtherPlaceProductId, 1);
 
-        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest,
+            "'Kappa Maki' is not on the menu of this cart's place.");
+        Assert.Empty((await GetCartAsync(client, cart.Id)).Lines);
+    }
 
-        var location = createResponse.Headers.Location;
-        Assert.NotNull(location);
+    [Fact]
+    public async Task AddLine_UnknownProductOrCartReturnsNotFound()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
 
-        var incrementUrl = $"{location}/items/2/increment";
+        using var unknownProduct = await AddAsync(client, cart.Id, 999_999, 1);
+        using var unknownCart = await AddAsync(client, Guid.NewGuid(), menu.WaterId, 1);
 
-        // Act
-        var requests = Enumerable.Range(0, 10)
-            .Select(async _ =>
+        await AssertProblemAsync(unknownProduct, HttpStatusCode.NotFound, "Product not found.");
+        await AssertProblemAsync(unknownCart, HttpStatusCode.NotFound, "Cart not found.");
+    }
+
+    [Fact]
+    public async Task AddLine_TenConcurrentRequestsProduceOneLineWithQuantityTen()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ =>
+            AddAsync(client, cart.Id, menu.PizzaId, 1, menu.Large, menu.Cheese)));
+
+        foreach (var response in responses)
+        {
+            using (response)
             {
-                using var response =
-                    await client.PostAsync(incrementUrl, null);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }
+        }
 
-                return response.StatusCode;
-            })
-            .ToArray();
-
-        var statusCodes = await Task.WhenAll(requests);
-
-        // Assert
-        Assert.All(statusCodes, statusCode =>
-            Assert.Equal(HttpStatusCode.NoContent, statusCode));
-
-        using var getResponse = await client.GetAsync(location);
-
-        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
-
-        var cart = await getResponse.Content
-            .ReadFromJsonAsync<CartResponse>();
-
-        Assert.NotNull(cart);
-
-        var item = Assert.Single(cart.Items);
-
-        Assert.Equal(2, item.ProductId);
-        Assert.Equal(10, item.Quantity);
-        Assert.Equal(249, item.UnitPriceInCents);
-        Assert.Equal(2490L, item.TotalPriceInCents);
-        Assert.Equal(2490L, cart.TotalPriceInCents);
+        var line = Assert.Single((await GetCartAsync(client, cart.Id)).Lines);
+        Assert.Equal(10, line.Quantity);
     }
-    
-    [Theory]
-    [InlineData(3, 2)]
-    [InlineData(1, 0)]
-    [InlineData(0, 0)]
-    public async Task DecrementCartItem_ReducesQuantityOrRemovesItem(
-        int initialQuantity, 
-        int expectedQuantity) 
-    {
-        // Arrange
-        await using var factory = new ShopApiFactory();
-        await factory.StartDatabaseAsync();
-        await factory.InitializeDatabaseAsync(new Product(2, "Apple Juice", 249));
-        using var client = await factory.CreateAuthenticatedClientAsync();
-    
-        using var createResponse =
-            await client.PostAsync("/api/carts", null);
-    
-        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
-    
-        var location = createResponse.Headers.Location;
-        Assert.NotNull(location);
-    
-        var itemUrl = $"{location}/items/2";
-    
-        if (initialQuantity > 0)
-        {
-            using var setResponse = await client.PutAsJsonAsync(
-                itemUrl, new SetCartItemRequest(initialQuantity));
-    
-            Assert.Equal(HttpStatusCode.NoContent, setResponse.StatusCode);
-        }
-    
-        // Act
-        using var decrementResponse =
-            await client.PostAsync($"{itemUrl}/decrement", null);
-    
-        // Assert
-        Assert.Equal(
-            HttpStatusCode.NoContent,
-            decrementResponse.StatusCode);
-    
-        using var getResponse = await client.GetAsync(location);
-    
-        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
-    
-        var cart = await getResponse.Content
-            .ReadFromJsonAsync<CartResponse>();
-    
-        Assert.NotNull(cart);
-    
-        if (expectedQuantity == 0)
-        {
-            Assert.Empty(cart.Items);
-            Assert.Equal(0L, cart.TotalPriceInCents);
-        }
-        else
-        {
-            var item = Assert.Single(cart.Items);
-    
-            Assert.Equal(2, item.ProductId);
-            Assert.Equal(expectedQuantity, item.Quantity);
-            Assert.Equal(249, item.UnitPriceInCents);
-            Assert.Equal(expectedQuantity * 249L, item.TotalPriceInCents);
-            Assert.Equal(expectedQuantity * 249L, cart.TotalPriceInCents);
-        }
-    }
-    
+
     [Fact]
-    public async Task DecrementCartItem_TenConcurrentRequestsReduceQuantityFromElevenToOne()
+    public async Task AddLine_PlaceNotAcceptingOrdersReturnsConflict()
     {
-        // Arrange
-        await using var factory = new ShopApiFactory();
-        await factory.StartDatabaseAsync();
-        await factory.InitializeDatabaseAsync(new Product(2, "Apple Juice", 249));
-        using var client = await factory.CreateAuthenticatedClientAsync();
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+        await ChangeMenuAsync(factory, db => db.Places.Single(p => p.Id == menu.PlaceId).SetAcceptingOrders(false));
 
-        using var createResponse =
-            await client.PostAsync("/api/carts", null);
+        using var response = await AddAsync(client, cart.Id, menu.WaterId, 1);
 
-        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
-
-        var location = createResponse.Headers.Location;
-        Assert.NotNull(location);
-
-        var itemUrl = $"{location}/items/2";
-
-        using var setResponse = await client.PutAsJsonAsync(
-            itemUrl, new SetCartItemRequest(11));
-
-        Assert.Equal(HttpStatusCode.NoContent, setResponse.StatusCode);
-
-        // Act
-        var requests = Enumerable.Range(0, 10)
-            .Select(async _ =>
-            {
-                using var response =
-                    await client.PostAsync($"{itemUrl}/decrement", null);
-
-                return response.StatusCode;
-            })
-            .ToArray();
-
-        var statusCodes = await Task.WhenAll(requests);
-
-        // Assert
-        Assert.All(statusCodes, statusCode =>
-            Assert.Equal(HttpStatusCode.NoContent, statusCode));
-
-        using var getResponse = await client.GetAsync(location);
-        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
-
-        var cart = await getResponse.Content
-            .ReadFromJsonAsync<CartResponse>();
-
-        Assert.NotNull(cart);
-
-        var item = Assert.Single(cart.Items);
-
-        Assert.Equal(2, item.ProductId);
-        Assert.Equal(1, item.Quantity);
-        Assert.Equal(249, item.UnitPriceInCents);
-        Assert.Equal(249L, item.TotalPriceInCents);
-        Assert.Equal(249L, cart.TotalPriceInCents);
+        await AssertProblemAsync(response, HttpStatusCode.Conflict, "This place is not accepting orders right now.");
+        Assert.False((await GetCartAsync(client, cart.Id)).IsAcceptingOrders);
     }
-    
+
+    // ---------- Changing and removing lines ----------
+
     [Fact]
-    public async Task RemoveCartItem_RemovesEntireQuantityAndPreservesOtherItems()
+    public async Task UpdateLine_ChangesQuantityAndOptions()
     {
-        // Arrange
-        await using var factory = new ShopApiFactory();
-        await factory.StartDatabaseAsync();
-        await factory.InitializeDatabaseAsync(
-            new Product(2, "Apple Juice", 249), 
-            new Product(3, "Coffee Beans", 1299));
-        using var client = await factory.CreateAuthenticatedClientAsync();
-    
-        using var createResponse =
-            await client.PostAsync("/api/carts", null);
-    
-        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
-    
-        var location = createResponse.Headers.Location;
-        Assert.NotNull(location);
-    
-        var itemUrl = $"{location}/items/2";
-    
-        using var juiceResponse = await client.PutAsJsonAsync(
-            itemUrl, new SetCartItemRequest(10));
-    
-        using var coffeeResponse = await client.PutAsJsonAsync(
-            $"{location}/items/3", new SetCartItemRequest(2));
-    
-        Assert.Equal(HttpStatusCode.NoContent, juiceResponse.StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, coffeeResponse.StatusCode);
-    
-        // Act
-        using var deleteResponse = await client.DeleteAsync(itemUrl);
-    
-        // Assert
-        Assert.Equal(HttpStatusCode.NoContent, deleteResponse.StatusCode);
-    
-        using var getResponse = await client.GetAsync(location);
-        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
-    
-        var cart = await getResponse.Content
-            .ReadFromJsonAsync<CartResponse>();
-    
-        Assert.NotNull(cart);
-    
-        var remainingItem = Assert.Single(cart.Items);
-    
-        Assert.Equal(3, remainingItem.ProductId);
-        Assert.Equal(2, remainingItem.Quantity);
-        Assert.Equal(2598L, remainingItem.TotalPriceInCents);
-        Assert.Equal(2598L, cart.TotalPriceInCents);
-    
-        // Repeating DELETE must also succeed.
-        using var repeatResponse = await client.DeleteAsync(itemUrl);
-    
-        Assert.Equal(HttpStatusCode.NoContent, repeatResponse.StatusCode);
-    
-        using var repeatGetResponse = await client.GetAsync(location);
-        Assert.Equal(HttpStatusCode.OK, repeatGetResponse.StatusCode);
-    
-        var unchangedCart = await repeatGetResponse.Content
-            .ReadFromJsonAsync<CartResponse>();
-    
-        Assert.NotNull(unchangedCart);
-    
-        var unchangedItem = Assert.Single(unchangedCart.Items);
-    
-        Assert.Equal(3, unchangedItem.ProductId);
-        Assert.Equal(2, unchangedItem.Quantity);
-        Assert.Equal(2598L, unchangedCart.TotalPriceInCents);
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+        var line = Assert.Single((await AddOkAsync(client, cart.Id, menu.PizzaId, 1, menu.Small, menu.Cheese)).Lines);
+
+        using var response = await client.PutAsJsonAsync(
+            $"/api/carts/{cart.Id}/lines/{line.Id}", new UpdateCartLineRequest(4, [menu.Large, menu.Basil]));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var updated = Assert.Single((await response.Content.ReadFromJsonAsync<CartResponse>())!.Lines);
+        Assert.Equal(line.Id, updated.Id);
+        Assert.Equal(4, updated.Quantity);
+        Assert.Equal(["Large", "Basil"], updated.Choices.Select(c => c.Name));
     }
+
+    [Fact]
+    public async Task UpdateLine_ToExistingConfigurationMergesLines()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+        await AddOkAsync(client, cart.Id, menu.PizzaId, 2, menu.Large);
+        var lines = (await AddOkAsync(client, cart.Id, menu.PizzaId, 3, menu.Small)).Lines;
+        var (largeLine, smallLine) = (lines[0], lines[1]);
+
+        using var response = await client.PutAsJsonAsync(
+            $"/api/carts/{cart.Id}/lines/{smallLine.Id}", new UpdateCartLineRequest(3, [menu.Large]));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var merged = Assert.Single((await response.Content.ReadFromJsonAsync<CartResponse>())!.Lines);
+        Assert.Equal(largeLine.Id, merged.Id);
+        Assert.Equal(5, merged.Quantity);
+    }
+
+    [Fact]
+    public async Task UpdateLine_InvalidChangesLeaveLineUnchanged()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+        var line = Assert.Single((await AddOkAsync(client, cart.Id, menu.PizzaId, 2, menu.Large)).Lines);
+        var url = $"/api/carts/{cart.Id}/lines/{line.Id}";
+
+        using var badQuantity = await client.PutAsJsonAsync(url, new UpdateCartLineRequest(0, [menu.Large]));
+        using var badOptions = await client.PutAsJsonAsync(url, new UpdateCartLineRequest(2, []));
+
+        await AssertProblemAsync(badQuantity, HttpStatusCode.BadRequest);
+        await AssertProblemAsync(badOptions, HttpStatusCode.BadRequest, "'Size' needs at least 1 choice(s).");
+        var unchanged = Assert.Single((await GetCartAsync(client, cart.Id)).Lines);
+        Assert.Equal(2, unchanged.Quantity);
+        Assert.Equal(["Large"], unchanged.Choices.Select(c => c.Name));
+    }
+
+    [Fact]
+    public async Task UpdateLine_UnknownLineReturnsNotFound()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+
+        using var response = await client.PutAsJsonAsync(
+            $"/api/carts/{cart.Id}/lines/{Guid.NewGuid()}", new UpdateCartLineRequest(1, []));
+
+        await AssertProblemAsync(response, HttpStatusCode.NotFound, "Cart line not found.");
+    }
+
+    [Fact]
+    public async Task DeleteLine_RemovesOnlyThatLine()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+        await AddOkAsync(client, cart.Id, menu.PizzaId, 1, menu.Large);
+        var lines = (await AddOkAsync(client, cart.Id, menu.WaterId, 2)).Lines;
+
+        using var first = await client.DeleteAsync($"/api/carts/{cart.Id}/lines/{lines[0].Id}");
+        using var again = await client.DeleteAsync($"/api/carts/{cart.Id}/lines/{lines[0].Id}");
+
+        Assert.Equal(HttpStatusCode.NoContent, first.StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
+        var remaining = Assert.Single((await GetCartAsync(client, cart.Id)).Lines);
+        Assert.Equal(("Water", 2), (remaining.ProductName, remaining.Quantity));
+    }
+
+    // ---------- Prices (BS-010) ----------
+
+    [Fact]
+    public async Task GetCart_ShowsCalculatedPrices()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+
+        var empty = await GetCartAsync(client, cart.Id);
+        Assert.Equal((0L, 0L, 0L, 1500L, 1500L), (empty.SubtotalInCents, empty.DeliveryFeeInCents,
+            empty.TotalInCents, empty.MinimumOrderInCents, empty.AmountToMinimumInCents));
+
+        // Large Margherita with cheese: 9.50 + 3.00 + 1.50 = 14.00, twice = 28.00
+        await AddOkAsync(client, cart.Id, menu.PizzaId, 2, menu.Large, menu.Cheese);
+        // Small Margherita: 9.50 - 1.00 = 8.50
+        var result = await AddOkAsync(client, cart.Id, menu.PizzaId, 1, menu.Small);
+
+        var large = result.Lines[0];
+        Assert.Equal([300, 150], large.Choices.Select(c => c.PriceDeltaInCents));
+        Assert.Equal(1400, large.UnitPriceInCents);
+        Assert.Equal(2800, large.LineTotalInCents);
+        Assert.True(large.IsAvailable);
+        Assert.Equal((850L, 850L), (result.Lines[1].UnitPriceInCents, result.Lines[1].LineTotalInCents));
+
+        Assert.Equal(3650, result.SubtotalInCents);
+        Assert.Equal(250, result.DeliveryFeeInCents);
+        Assert.Equal(3900, result.TotalInCents);
+        Assert.Equal(0, result.AmountToMinimumInCents);
+        Assert.True(result.MeetsMinimumOrder);
+    }
+
+    [Fact]
+    public async Task GetCart_BelowMinimumShowsAmountMissing()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+
+        var result = await AddOkAsync(client, cart.Id, menu.WaterId, 2);
+
+        Assert.Equal(500, result.SubtotalInCents);
+        Assert.Equal(750, result.TotalInCents);
+        Assert.Equal(1000, result.AmountToMinimumInCents);
+        Assert.False(result.MeetsMinimumOrder);
+    }
+
+    [Fact]
+    public async Task GetCart_UsesCurrentMenuPrices()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+        await AddOkAsync(client, cart.Id, menu.PizzaId, 1, menu.Large);
+
+        await ChangeMenuAsync(factory, db =>
+        {
+            db.Products.Single(p => p.Id == menu.PizzaId).ChangePrice(1000);
+            db.OptionChoices.Single(c => c.Id == menu.Large).ChangePriceDelta(400);
+        });
+
+        var line = Assert.Single((await GetCartAsync(client, cart.Id)).Lines);
+        Assert.Equal(1400, line.UnitPriceInCents);
+    }
+
+    [Fact]
+    public async Task GetCart_MarksLinesThatBecameUnavailable()
+    {
+        var (factory, client, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _c = client;
+        var cart = await CreateCartAsync(client, menu.PlaceId);
+        await AddOkAsync(client, cart.Id, menu.PizzaId, 1, menu.Medium, menu.Olives);
+        await AddOkAsync(client, cart.Id, menu.WaterId, 1);
+
+        await ChangeMenuAsync(factory, db => db.OptionChoices.Single(c => c.Id == menu.Olives).SetAvailability(false));
+
+        var lines = (await GetCartAsync(client, cart.Id)).Lines;
+        Assert.False(lines[0].IsAvailable);
+        Assert.True(lines[1].IsAvailable);
+    }
+
+    // ---------- Authentication and ownership ----------
 
     [Fact]
     public async Task CartEndpoints_WithoutLoginReturnUnauthorized()
     {
-        // Arrange
         await using var factory = new ShopApiFactory();
         await factory.StartDatabaseAsync();
-        await factory.InitializeDatabaseAsync(new Product(2, "Apple Juice", 249));
+        await factory.InitializeDatabaseAsync();
         using var client = factory.CreateClient();
         var cartUrl = $"/api/carts/{Guid.NewGuid()}";
+        var lineUrl = $"{cartUrl}/lines/{Guid.NewGuid()}";
 
-        // Act
-        using var create = await client.PostAsync("/api/carts", null);
-        using var get = await client.GetAsync(cartUrl);
-        using var set = await client.PutAsJsonAsync(
-            $"{cartUrl}/items/2", new SetCartItemRequest(1));
-        using var increment = await client.PostAsync($"{cartUrl}/items/2/increment", null);
-        using var decrement = await client.PostAsync($"{cartUrl}/items/2/decrement", null);
-        using var remove = await client.DeleteAsync($"{cartUrl}/items/2");
+        HttpResponseMessage[] responses =
+        [
+            await client.PostAsJsonAsync("/api/carts", new CreateCartRequest(1)),
+            await client.GetAsync("/api/carts?placeId=1"),
+            await client.GetAsync(cartUrl),
+            await client.PostAsJsonAsync($"{cartUrl}/lines", new AddCartLineRequest(1, 1, [])),
+            await client.PutAsJsonAsync(lineUrl, new UpdateCartLineRequest(1, [])),
+            await client.DeleteAsync(lineUrl)
+        ];
 
-        // Assert
-        Assert.All(
-            new[] { create, get, set, increment, decrement, remove },
-            response => Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode));
+        Assert.All(responses, response => Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode));
+        foreach (var response in responses)
+        {
+            response.Dispose();
+        }
     }
 
     [Fact]
     public async Task CartOfAnotherUser_CannotBeReadOrChanged()
     {
-        // Arrange
-        await using var factory = new ShopApiFactory();
-        await factory.StartDatabaseAsync();
-        await factory.InitializeDatabaseAsync(new Product(2, "Apple Juice", 249));
-        using var owner = await factory.CreateAuthenticatedClientAsync("owner@example.com");
+        var (factory, owner, menu) = await StartAsync();
+        await using var _f = factory;
+        using var _o = owner;
         using var intruder = await factory.CreateAuthenticatedClientAsync("intruder@example.com");
+        var cart = await CreateCartAsync(owner, menu.PlaceId);
+        var line = Assert.Single((await AddOkAsync(owner, cart.Id, menu.WaterId, 3)).Lines);
+        var lineUrl = $"/api/carts/{cart.Id}/lines/{line.Id}";
 
-        using var createResponse = await owner.PostAsync("/api/carts", null);
-        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
-        var location = createResponse.Headers.Location;
-        Assert.NotNull(location);
-        var itemUrl = $"{location}/items/2";
+        using var get = await intruder.GetAsync($"/api/carts/{cart.Id}");
+        using var add = await AddAsync(intruder, cart.Id, menu.WaterId, 1);
+        using var update = await intruder.PutAsJsonAsync(lineUrl, new UpdateCartLineRequest(1, []));
+        using var delete = await intruder.DeleteAsync(lineUrl);
 
-        using var ownerSet = await owner.PutAsJsonAsync(itemUrl, new SetCartItemRequest(3));
-        Assert.Equal(HttpStatusCode.NoContent, ownerSet.StatusCode);
-
-        // Act
-        using var get = await intruder.GetAsync(location);
-        using var set = await intruder.PutAsJsonAsync(itemUrl, new SetCartItemRequest(1));
-        using var increment = await intruder.PostAsync($"{itemUrl}/increment", null);
-        using var decrement = await intruder.PostAsync($"{itemUrl}/decrement", null);
-        using var remove = await intruder.DeleteAsync(itemUrl);
-
-        // Assert
-        Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
-        foreach (var response in new[] { set, increment, decrement, remove })
+        foreach (var response in new[] { get, add, update, delete })
         {
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-            var error = await response.Content.ReadFromJsonAsync<ProblemDetails>();
-            Assert.NotNull(error);
-            Assert.Equal("Cart not found.", error.Detail);
+            await AssertProblemAsync(response, HttpStatusCode.NotFound, "Cart not found.");
         }
 
-        using var ownerGet = await owner.GetAsync(location);
-        Assert.Equal(HttpStatusCode.OK, ownerGet.StatusCode);
-        var cart = await ownerGet.Content.ReadFromJsonAsync<CartResponse>();
-        Assert.NotNull(cart);
-        var item = Assert.Single(cart.Items);
-        Assert.Equal(3, item.Quantity);
+        // The intruder gets an own, separate cart for the same place.
+        var intruderCart = await CreateCartAsync(intruder, menu.PlaceId);
+        Assert.NotEqual(cart.Id, intruderCart.Id);
+
+        var unchanged = Assert.Single((await GetCartAsync(owner, cart.Id)).Lines);
+        Assert.Equal(3, unchanged.Quantity);
+    }
+
+    private static async Task ChangeMenuAsync(ShopApiFactory factory, Action<ShopDbContext> change)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ShopDbContext>();
+        change(db);
+        await db.SaveChangesAsync();
     }
 }

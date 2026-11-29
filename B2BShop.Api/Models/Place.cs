@@ -11,6 +11,14 @@ public class Place
     public PlaceType PlaceType { get; private set; }
 
     public Address? Address { get; private set; }
+
+    /// <summary>Minimum subtotal for checkout, in cents.</summary>
+    public int MinimumOrderInCents { get; private set; }
+
+    public int DeliveryFeeInCents { get; private set; }
+
+    /// <summary>When false, nothing can be added to carts of this place (e.g. closed or overloaded).</summary>
+    public bool IsAcceptingOrders { get; private set; } = true;
     
     public Place(string name)
     {
@@ -37,4 +45,14 @@ public class Place
         ArgumentNullException.ThrowIfNull(address);
         Address = address;   
     }
+
+    public void SetDeliveryTerms(int minimumOrderInCents, int deliveryFeeInCents)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(minimumOrderInCents);
+        ArgumentOutOfRangeException.ThrowIfNegative(deliveryFeeInCents);
+        MinimumOrderInCents = minimumOrderInCents;
+        DeliveryFeeInCents = deliveryFeeInCents;
+    }
+
+    public void SetAcceptingOrders(bool isAcceptingOrders) => IsAcceptingOrders = isAcceptingOrders;
 }

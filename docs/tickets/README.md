@@ -13,12 +13,13 @@ Every ticket must also meet the Definition of Done in `AGENTS.md`, which include
 | [BS-006](BS-006.md) | Menu model: categories; products belong to a place (migration, D5) | L | done |
 | [BS-007](BS-007.md) | `GET /api/places/{id}/menu` | M | done |
 | [BS-008](BS-008.md) | Option groups and choices, selection validation (unit tests) | L | done |
-| [BS-009](BS-009.md) | Cart per place with configured lines and configuration key | L | |
-| [BS-010](BS-010.md) | Pricing: subtotal, delivery fee, minimum order | M | |
-| BS-011 | Checkout: orders with snapshot and Idempotency-Key | L | |
+| [BS-009](BS-009.md) | Cart per place with configured lines and configuration key | L | done |
+| [BS-010](BS-010.md) | Pricing: subtotal, delivery fee, minimum order | M | done |
+| [BS-011](BS-011.md) | Checkout: orders with snapshot and Idempotency-Key | L | done |
 | BS-012 | Order status state machine and endpoints | M | |
 | BS-013 | Nearby places and delivery radius check | M | |
 | BS-014 | Menu management endpoints for PlaceManager | L | |
 | BS-015 | Berlin demo seed data | S | |
 | BS-016 | Architecture overview (diagram, design decisions) for the README | S | |
-| BS-017 | Faster tests: one PostgreSQL container per test class with database reset (full suite takes ~8 min, CI limit is 15) | M | |
+| [BS-017](BS-017.md) | Faster tests: one PostgreSQL container, one database per test from a migrated template | M | done |
+| BS-018 | Scalar API reference UI in Development, with bearer login | S | |

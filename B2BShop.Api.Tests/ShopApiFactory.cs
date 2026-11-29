@@ -10,19 +10,22 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Testcontainers.PostgreSql;
 
 namespace B2BShop.Api.Tests;
 
 public class ShopApiFactory : WebApplicationFactory<Program>
 {
-    private readonly PostgreSqlContainer _database =
-        new PostgreSqlBuilder("postgres:17")
-            .Build();
+    private string? _connectionString;
 
-    public Task StartDatabaseAsync()
+    /// <summary>
+    /// Creates this test's own database on the shared test server (see <see cref="TestDatabaseServer"/>).
+    /// </summary>
+    /// <param name="migrated">
+    /// True (default): all migrations are already applied. False: an empty database, for migration tests.
+    /// </param>
+    public async Task StartDatabaseAsync(bool migrated = true)
     {
-        return _database.StartAsync();
+        _connectionString = await TestDatabaseServer.CreateDatabaseAsync(migrated);
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -37,7 +40,8 @@ public class ShopApiFactory : WebApplicationFactory<Program>
                 IDbContextOptionsConfiguration<ShopDbContext>>();
 
             services.AddDbContext<ShopDbContext>(options =>
-                options.UseNpgsql(_database.GetConnectionString()));
+                options.UseNpgsql(_connectionString
+                    ?? throw new InvalidOperationException("Call StartDatabaseAsync before using the factory.")));
         });
     }
 
@@ -161,7 +165,10 @@ public class ShopApiFactory : WebApplicationFactory<Program>
         }
         finally
         {
-            await _database.DisposeAsync();
+            if (_connectionString is not null)
+            {
+                await TestDatabaseServer.DropDatabaseAsync(_connectionString);
+            }
         }
     }
 }

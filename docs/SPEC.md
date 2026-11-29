@@ -96,6 +96,7 @@ returns the original order instead of creating a second one. This closes the kno
 | POST | `/api/places` | Admin | create place |
 | POST/PUT/DELETE | `/api/places/{id}/menu/...` | PlaceManager of that place, Admin | manage menu |
 | GET | `/api/carts?placeId=` | customer | the caller's open cart for a place |
+| POST | `/api/carts` | customer | get or create the caller's cart for a place |
 | POST | `/api/carts/{id}/lines` | customer | add product with options |
 | PUT | `/api/carts/{id}/lines/{lineId}` | customer | change quantity or options |
 | DELETE | `/api/carts/{id}/lines/{lineId}` | customer | remove line |
@@ -122,8 +123,9 @@ Errors: Problem Details. Documentation: built-in OpenAPI document at `/openapi/v
 | D5 | Existing global products | Migration moves them to a demo place; no global products afterwards | **Decided** (29.11.) |
 | D6 | Delivery radius | Checked at checkout using the place and delivery coordinates | **OPEN** |
 | D7 | B2B angle | Out of scope for now (no company accounts, no customer-specific prices) | **OPEN** |
-| D8 | Payment | Out of scope, orders are "pay on delivery" | **OPEN** |
+| D8 | Payment | Out of scope, orders are "pay on delivery" (BS-011 is built on this assumption) | **OPEN** |
 | D9 | Repo name | Keep `B2BShop` | **OPEN** |
+| D10 | Carts from before BS-009 | Migration deletes them; carts are short-lived and there is no production data | **Decided** (29.11.) |
 
 Why D1: the ordering rules (options, prices, minimum order) must be enforced where
 nobody can bypass them, and a basket that survives reinstalling the app or switching device

@@ -16,7 +16,15 @@ public class ShopDbContext : IdentityDbContext<ApplicationUser>
 
     public DbSet<Cart> Carts => Set<Cart>();
 
-    public DbSet<CartItem> CartItems => Set<CartItem>();
+    public DbSet<CartLine> CartLines => Set<CartLine>();
+
+    public DbSet<CartLineChoice> CartLineChoices => Set<CartLineChoice>();
+
+    public DbSet<Order> Orders => Set<Order>();
+
+    public DbSet<OrderLine> OrderLines => Set<OrderLine>();
+
+    public DbSet<OrderLineChoice> OrderLineChoices => Set<OrderLineChoice>();
 
     public DbSet<Place> Places => Set<Place>();
 
@@ -46,23 +54,15 @@ public class ShopDbContext : IdentityDbContext<ApplicationUser>
                 NormalizedName = AppRoles.PlaceManager.ToUpperInvariant(),
                 ConcurrencyStamp = AppRoles.PlaceManagerId
             });
-        modelBuilder.Entity<CartItem>()
-            .HasIndex(item => new { item.CartId, item.ProductId })
-            .IsUnique();
-        modelBuilder.Entity<CartItem>()
-            .HasOne(item => item.Product)
-            .WithMany()
-            .HasForeignKey(item => item.ProductId)
-            .OnDelete(DeleteBehavior.Restrict);
-        modelBuilder.Entity<CartItem>()
-            .Property(item => item.Quantity)
-            .IsConcurrencyToken();
         modelBuilder.Entity<Place>()
             .HasIndex(place => place.NormalizedName)
             .IsUnique();
         modelBuilder.Entity<Place>()
             .Property(place => place.PlaceType)
             .HasConversion<string>();
+        modelBuilder.Entity<Place>()
+            .Property(place => place.IsAcceptingOrders)
+            .HasDefaultValue(true);
         modelBuilder.Entity<Place>()
             .OwnsOne(place => place.Address, address =>
             {
@@ -110,10 +110,85 @@ public class ShopDbContext : IdentityDbContext<ApplicationUser>
             choice.Property(c => c.Name).HasMaxLength(100);
             choice.Property(c => c.IsAvailable).HasDefaultValue(true);
         });
-        modelBuilder.Entity<Cart>()
-            .HasOne(cart => cart.User)
-            .WithMany()
-            .HasForeignKey(cart => cart.UserId)
-            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<Cart>(cart =>
+        {
+            cart.HasOne(c => c.User)
+                .WithMany()
+                .HasForeignKey(c => c.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+            cart.HasOne(c => c.Place)
+                .WithMany()
+                .HasForeignKey(c => c.PlaceId)
+                .OnDelete(DeleteBehavior.Cascade);
+            // One cart per user and place; parallel "create" requests cannot produce a second one.
+            cart.HasIndex(c => new { c.UserId, c.PlaceId }).IsUnique();
+        });
+        modelBuilder.Entity<CartLine>(line =>
+        {
+            line.HasOne(l => l.Cart)
+                .WithMany(c => c.Lines)
+                .HasForeignKey(l => l.CartId)
+                .OnDelete(DeleteBehavior.Cascade);
+            line.HasOne(l => l.Product)
+                .WithMany()
+                .HasForeignKey(l => l.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+            line.Property(l => l.ConfigurationKey).HasMaxLength(500);
+            line.Property(l => l.Quantity).IsConcurrencyToken();
+            // Equal configurations are merged; parallel inserts of the same one hit this index and retry.
+            line.HasIndex(l => new { l.CartId, l.ProductId, l.ConfigurationKey }).IsUnique();
+            line.ToTable(table => table.HasCheckConstraint(
+                "CK_CartLines_Quantity", "\"Quantity\" BETWEEN 1 AND 99"));
+        });
+        modelBuilder.Entity<CartLineChoice>(choice =>
+        {
+            choice.HasKey(c => new { c.CartLineId, c.OptionChoiceId });
+            choice.HasOne<CartLine>()
+                .WithMany(l => l.Choices)
+                .HasForeignKey(c => c.CartLineId)
+                .OnDelete(DeleteBehavior.Cascade);
+            choice.HasOne(c => c.OptionChoice)
+                .WithMany()
+                .HasForeignKey(c => c.OptionChoiceId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<Order>(order =>
+        {
+            order.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(o => o.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            order.HasOne<Place>()
+                .WithMany()
+                .HasForeignKey(o => o.PlaceId)
+                .OnDelete(DeleteBehavior.Restrict);
+            order.Property(o => o.Status).HasConversion<string>().HasMaxLength(30);
+            order.Property(o => o.PlaceName).HasMaxLength(200);
+            order.Property(o => o.Note).HasMaxLength(Order.MaxNoteLength);
+            order.Property(o => o.IdempotencyKey).HasMaxLength(Order.MaxIdempotencyKeyLength);
+            order.Property(o => o.RequestHash).HasMaxLength(64);
+            // The same key from the same user can never create a second order, even in parallel.
+            order.HasIndex(o => new { o.UserId, o.IdempotencyKey }).IsUnique();
+            order.HasIndex(o => new { o.UserId, o.PlacedAt });
+            order.OwnsOne(o => o.DeliveryAddress, address => address.OwnsOne(a => a.Location));
+            order.Navigation(o => o.DeliveryAddress).IsRequired();
+            order.HasMany(o => o.Lines)
+                .WithOne()
+                .HasForeignKey(line => line.OrderId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<OrderLine>(line =>
+        {
+            line.Property(l => l.ProductName).HasMaxLength(200);
+            line.HasMany(l => l.Choices)
+                .WithOne()
+                .HasForeignKey(choice => choice.OrderLineId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<OrderLineChoice>(choice =>
+        {
+            choice.HasKey(c => new { c.OrderLineId, c.OptionChoiceId });
+            choice.Property(c => c.Name).HasMaxLength(100);
+        });
     }
 }
