@@ -28,11 +28,28 @@ cd B2BShop.Api && dotnet ef migrations has-pending-model-changes
 
 ## Working agreement
 
+- Every ticket gets its file in `docs/tickets/` with acceptance criteria BEFORE any code is written,
+  also when several tickets are built in one batch. Each criterion names the test that checks it,
+  or says plainly that it is checked manually or not covered.
 - One ticket at a time (`docs/tickets/`). Plan first, wait for approval, then build.
 - Never refactor, rename or reformat code outside the current ticket.
 - The agent does not run git commands. Michael reviews, commits and pushes.
 - Commits: Conventional Commits with the ticket ID, e.g. `feat(BS-008): validate option selections`.
-- A ticket is done only when its acceptance criteria hold and `dotnet test` passes.
+- A ticket is done only when it meets the Definition of Done below.
+
+## Definition of Done (applies to every ticket and every batch)
+
+1. All acceptance criteria in the ticket hold; each names the test that checks it, or says
+   plainly that it is checked manually or not covered.
+2. `dotnet test` passes and `dotnet ef migrations has-pending-model-changes` reports no changes.
+3. `README.md` is updated in the same commit:
+   - **Status** (done / in progress / next)
+   - **API endpoints** table: new, changed and removed routes with auth and status codes
+   - **Tests**: number of tests and the coverage list
+   - **Known limitations**: add new ones, remove the ones that were fixed
+   - Setup steps, if a ticket adds configuration (e.g. User Secrets)
+4. `docs/tickets/README.md` marks the ticket as done.
+5. `docs/SPEC.md` is updated if a decision changed or an OPEN decision was settled.
 
 ## Domain rules (never break these)
 

@@ -23,7 +23,9 @@ public class ProductTests
         var countBefore = await context.Products.CountAsync();
 
         // Act
-        var product = new Product("Orange Juice", 299);
+        var category = await context.MenuCategories
+            .SingleAsync(c => c.NormalizedName == DbInitializer.DemoCategoryName.ToUpperInvariant());
+        var product = new Product(category, "Orange Juice", 299);
         context.Products.Add(product);
         await context.SaveChangesAsync();
 

@@ -20,6 +20,12 @@ public class ShopDbContext : IdentityDbContext<ApplicationUser>
 
     public DbSet<Place> Places => Set<Place>();
 
+    public DbSet<MenuCategory> MenuCategories => Set<MenuCategory>();
+
+    public DbSet<OptionGroup> OptionGroups => Set<OptionGroup>();
+
+    public DbSet<OptionChoice> OptionChoices => Set<OptionChoice>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -62,6 +68,48 @@ public class ShopDbContext : IdentityDbContext<ApplicationUser>
             {
                 address.OwnsOne(a => a.Location);
             });
+        modelBuilder.Entity<MenuCategory>(category =>
+        {
+            category.HasOne(c => c.Place)
+                .WithMany()
+                .HasForeignKey(c => c.PlaceId)
+                .OnDelete(DeleteBehavior.Cascade);
+            category.HasIndex(c => new { c.PlaceId, c.NormalizedName }).IsUnique();
+            category.Property(c => c.Name).HasMaxLength(100);
+            category.Property(c => c.NormalizedName).HasMaxLength(100);
+        });
+        modelBuilder.Entity<Product>(product =>
+        {
+            // Products referenced by carts (and later orders) must not disappear with their category.
+            product.HasOne(p => p.Category)
+                .WithMany(c => c.Products)
+                .HasForeignKey(p => p.CategoryId)
+                .OnDelete(DeleteBehavior.Restrict);
+            product.Property(p => p.Name).HasMaxLength(200);
+            product.Property(p => p.Description).HasMaxLength(2000);
+            product.Property(p => p.ImageUrl).HasMaxLength(2048);
+            product.Property(p => p.IsAvailable).HasDefaultValue(true);
+        });
+        modelBuilder.Entity<OptionGroup>(group =>
+        {
+            group.HasOne(g => g.Product)
+                .WithMany(p => p.OptionGroups)
+                .HasForeignKey(g => g.ProductId)
+                .OnDelete(DeleteBehavior.Cascade);
+            group.Property(g => g.Name).HasMaxLength(100);
+            group.ToTable(table => table.HasCheckConstraint(
+                "CK_OptionGroups_Limits",
+                "\"MinSelections\" >= 0 AND \"MaxSelections\" >= 1 AND \"MinSelections\" <= \"MaxSelections\""));
+        });
+        modelBuilder.Entity<OptionChoice>(choice =>
+        {
+            choice.HasOne(c => c.OptionGroup)
+                .WithMany(g => g.Choices)
+                .HasForeignKey(c => c.OptionGroupId)
+                .OnDelete(DeleteBehavior.Cascade);
+            choice.Property(c => c.Name).HasMaxLength(100);
+            choice.Property(c => c.IsAvailable).HasDefaultValue(true);
+        });
         modelBuilder.Entity<Cart>()
             .HasOne(cart => cart.User)
             .WithMany()

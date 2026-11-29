@@ -17,7 +17,7 @@ public class OpenApiTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var paths = document.RootElement.GetProperty("paths");
-        foreach (var path in new[] { "/api/places", "/api/places/{id}", "/api/carts", "/api/products", "/api/auth/login" })
+        foreach (var path in new[] { "/api/places", "/api/places/{id}", "/api/places/{id}/menu", "/api/carts", "/api/auth/login" })
         {
             Assert.True(paths.TryGetProperty(path, out _), $"OpenAPI document is missing {path}.");
         }

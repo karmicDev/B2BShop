@@ -9,10 +9,15 @@ The backend comes first. Client apps (SwiftUI iOS, then web and Android) are pla
 ## Highlights
 
 - **Concurrency-safe cart:** quantity updates use optimistic concurrency with bounded retries, and a unique index prevents duplicate cart rows under parallel requests. Tests fire ten concurrent increments and decrements against a real database.
-- **Real database in tests:** 21 integration tests run against PostgreSQL 17 through Testcontainers, each with its own container, applying the actual EF Core migrations. 21 further unit tests cover domain rules such as name normalization and coordinate validation.
+- **Real database in tests:** 47 integration tests run against PostgreSQL 17 through Testcontainers, each with its own container, applying the actual EF Core migrations. 62 further unit tests cover domain rules such as option selection limits, name normalization and coordinate validation.
+- **Menus with option rules:** places have categories, products and option groups such as "Size: exactly one" or "Extras: up to three". A pure domain function validates a selection in a fixed, documented order, and the database backs the limits with a check constraint.
+- **Data-preserving migrations:** the menu migration moves products created before menus existed into a demo place instead of failing on the new required foreign key; a test runs it against a database at the earlier schema.
 - **Money as integer cents:** prices are stored as cent amounts and totals are calculated with long integers, so no floating-point rounding.
-- **Clean API boundary:** DTOs expose calculated prices and totals instead of database entities. Errors map to HTTP 400, 401, 404 and 409.
-- **Authentication and ownership:** ASP.NET Core Identity with registration, cookie login and a current-user endpoint. Every cart belongs to the user who created it; other users get HTTP 404, so the API does not reveal that the cart exists.
+- **Clean API boundary:** DTOs expose calculated prices and totals instead of database entities. Every error, including 401 from the authentication middleware, is returned as RFC 9457 Problem Details (`application/problem+json`) with a readable `detail`.
+- **Authentication and ownership:** ASP.NET Core Identity with registration, cookie login for browsers and bearer tokens with refresh for native clients. Every cart belongs to the user who created it; other users get HTTP 404, so the API does not reveal that the cart exists.
+- **Roles without a back door:** `Admin` and `PlaceManager` are seeded by a migration with fixed IDs. No endpoint can grant a role; the first administrator is created from local configuration in Development only.
+- **Self-describing API:** an OpenAPI document is generated from the endpoints and checked by a test.
+- **Spec-driven workflow:** `docs/SPEC.md` is the leading document; every ticket in `docs/tickets/` lists acceptance criteria and the test that checks each one.
 - **Database migration:** moved from SQLite to PostgreSQL with EF Core migrations; the old SQLite migrations are archived in `docs/`.
 
 ## Tech stack
@@ -25,26 +30,32 @@ The backend comes first. Client apps (SwiftUI iOS, then web and Android) are pla
 | Authentication | ASP.NET Core Identity |
 | Testing | xUnit, WebApplicationFactory, Testcontainers |
 | Local environment | Docker Compose, .NET User Secrets |
+| API description | ASP.NET Core OpenAPI |
 | CI | GitHub Actions: build, migration check, all tests on every push and pull request |
 
 ## Status
 
-**Done:** product catalog, carts with quantities and totals, registration and login, cart ownership (all cart endpoints require login and are scoped to the owner), provider (Place) model with unique normalized names, type, and an address with validated coordinates (stored as owned EF Core types).
+**Done:** registration, cookie login and bearer tokens with refresh; roles (Admin, PlaceManager); places with unique normalized names, type and validated address (BS-001); Problem Details for all errors (BS-002); OpenAPI document (BS-003); menus per place with categories, products, dietary flags and availability (BS-006); the menu endpoint (BS-007); option groups and choices with selection validation (BS-008); carts with quantities, totals and ownership.
 
-**In progress:** HTTP endpoints for providers.
+**In progress:** carts per place with configured lines (BS-009) and pricing with delivery fee and minimum order (BS-010).
 
-**Next:** ordering with server-side price calculation, then the SwiftUI iOS client. See [Planned scope](#planned-scope) and [Known limitations](#known-limitations) for details.
+**Next:** ordering with an idempotent checkout, then the SwiftUI iOS client in a separate repository. The full backlog is in [`docs/tickets`](docs/tickets/README.md).
 
 ## API endpoints
 
 | Method | Path | Behavior |
 | --- | --- | --- |
 | GET | `/` | Returns `Hello World!` |
-| GET | `/api/products` | Returns the persisted product catalog |
-| GET | `/api/products/{id}` | Returns a product, or HTTP 404 |
+| GET | `/openapi/v1.json` | OpenAPI document (not in Production) |
 | POST | `/api/auth/register` | Registers a user |
-| POST | `/api/auth/login?useCookies=true` | Signs in using cookies |
-| GET | `/api/auth/me` | Returns the authenticated user's ID and email; otherwise HTTP 401 |
+| POST | `/api/auth/login?useCookies=true` | Signs in using cookies (browsers) |
+| POST | `/api/auth/login` | Signs in and returns an access token, a refresh token and the expiry (native clients) |
+| POST | `/api/auth/refresh` | Exchanges a refresh token for new tokens; HTTP 401 if invalid |
+| GET | `/api/auth/me` | Returns the authenticated user's ID, email and roles; otherwise HTTP 401 |
+| GET | `/api/places` | Lists all places, sorted by name (public) |
+| GET | `/api/places/{id}` | Returns a place, or HTTP 404 (public) |
+| GET | `/api/places/{id}/menu` | Returns the place with its categories, products and option groups in sort order (then name); unavailable products are included and marked, empty categories are left out; HTTP 404 for an unknown place (public) |
+| POST | `/api/places` | Creates a place (Admin only): HTTP 201; 400 for invalid input; 409 for a duplicate name; 401 anonymous; 403 without the Admin role |
 | POST | `/api/carts` | Creates an empty cart owned by the caller; returns HTTP 201 with its ID and Location |
 | GET | `/api/carts/{id}` | Returns the caller's cart with items and calculated totals, or HTTP 404 |
 | PUT | `/api/carts/{cartId}/items/{productId}` | Sets an absolute quantity from 1 to 99 |
@@ -52,7 +63,9 @@ The backend comes first. Client apps (SwiftUI iOS, then web and Android) are pla
 | POST | `/api/carts/{cartId}/items/{productId}/decrement` | Subtracts one, removing the item at zero |
 | DELETE | `/api/carts/{cartId}/items/{productId}` | Removes the entire item, regardless of quantity |
 
-Identity also maps its built-in account-management endpoints under `/api/auth`; dedicated coverage currently focuses on registration, cookie login, and the current-user endpoint.
+Identity also maps its built-in account-management endpoints under `/api/auth`; dedicated coverage currently focuses on registration, cookie and bearer login, token refresh and the current-user endpoint.
+
+All errors use Problem Details. Place names are trimmed; two names that are equal after trimming and ignoring case count as duplicates.
 
 All cart endpoints require a signed-in user and return HTTP 401 otherwise. A cart belongs to the user who created it: reading or changing another user's cart returns HTTP 404, the same as an unknown cart. Setting the same quantity again leaves the quantity unchanged. Decrementing or deleting an absent item succeeds without changing the cart, provided the cart and product exist. Invalid quantities return HTTP 400; unknown carts, carts of other users, and unknown products return HTTP 404. Exhausted concurrency retries return HTTP 409.
 
@@ -106,7 +119,18 @@ dotnet ef database update -- --environment Development
 dotnet run --environment Development --urls http://localhost:5080
 ```
 
-Open [the product catalog](http://localhost:5080/api/products). Startup in Development seeds three sample products if the table is empty. Existing products persist across restarts. Press Ctrl+C to stop the API.
+### Development administrator (optional)
+
+Creating places requires the Admin role. To get an admin account locally, store its login in User Secrets; it is created on the next start in Development:
+
+```bash
+dotnet user-secrets set "DevelopmentAdmin:Email" "admin@b2bshop.local" --project B2BShop.Api
+dotnet user-secrets set "DevelopmentAdmin:Password" "<a-local-password>" --project B2BShop.Api
+```
+
+There is no endpoint that grants roles.
+
+Open [the place list](http://localhost:5080/api/places) or [the OpenAPI document](http://localhost:5080/openapi/v1.json). Startup in Development seeds the place "Demo Markt" with three products if no products exist; its menu is at `/api/places/{id}/menu`. Press Ctrl+C to stop the API.
 
 Active PostgreSQL migrations are in `B2BShop.Api/Migrations`. Earlier SQLite migrations are archived in `docs/sqlite-migrations` and are not compiled into the API. `InitialPostgres` creates a fresh schema; it does not transfer data from an existing SQLite database. An old local `shop.db` is no longer used by the API when configured as above. The legacy SQLite connection string and package have been removed from the active application.
 
@@ -128,7 +152,7 @@ dotnet test B2BShop.Api.Tests --filter "FullyQualifiedName~CreateCart_CanBeRetri
 
 Integration tests use WebApplicationFactory in the Testing environment and Testcontainers.PostgreSql with `postgres:17`. Each factory owns a separate container with its own database and dynamically assigned host port. PostgreSQL must be started before creating the HTTP client. The factory replaces the application's database registration, applies the actual migrations, and inserts only the data requested by the test. Asynchronous disposal shuts down the test API and removes the database container.
 
-Tests do not use the Docker Compose development database, its password, or its data. Docker must be available, but the Compose PostgreSQL service does not need to be running for tests. Initial runs may download additional container images. A container per test case prioritizes isolation over speed; the most recent reported full-suite run passed all 42 cases in approximately 2 minutes.
+Tests do not use the Docker Compose development database, its password, or its data. Docker must be available, but the Compose PostgreSQL service does not need to be running for tests. Initial runs may download additional container images. A container per test case prioritizes isolation over speed; the most recent full-suite run passed all 109 cases in approximately 8 minutes. BS-017 will share one container per test class to bring this down.
 
 The Place and GeoLocation unit tests run without Docker. The Place cases cover trimmed/normalized construction, rejection of null or whitespace names, preservation of both names after a rejected rename, successful renaming, and construction with an address and type. The GeoLocation cases cover valid boundary coordinates and rejection of out-of-range, NaN and infinite values. Run all Place tests, including the two Docker-backed integration cases, with:
 
@@ -139,6 +163,19 @@ dotnet test B2BShop.Api.Tests --filter "FullyQualifiedName~PlaceTests"
 The full suite includes the AddPlaces migration. Place integration tests verify the PostgreSQL unique-violation code and the exact normalized-name index, confirm that a rejected duplicate leaves one stored provider, and reload three distinct providers to check their persisted names.
 
 Integration coverage includes:
+
+- The menu endpoint: sort order then name for categories and products, all product fields, unavailable products marked, empty categories omitted, no products of other places, an empty menu, option groups and choices in sort order, HTTP 404 for unknown places
+- Persisting all menu fields, dietary flags as a bit field, option groups and choices
+- Category names unique per place (ignoring case and surrounding spaces), the required product category, and the option-limit check constraint
+- The menu migration moving pre-existing products into the demo place, and leaving an empty database empty
+
+- Creating places as Admin (trimmed name, type, address), 401 for anonymous and 403 for customers without storing anything
+- Rejecting invalid places with HTTP 400 Problem Details: missing address, blank name or street, wrong postal code, out-of-range coordinates
+- HTTP 409 for place names that equal an existing name after trimming and ignoring case
+- Public place list sorted by name, and HTTP 404 Problem Details for unknown places
+- Bearer login, authenticated requests with the access token, refresh, and rejection of invalid tokens with Problem Details
+- The current user's roles
+- The OpenAPI document listing the place, cart, product and auth routes
 
 - Rejecting Place names that normalize to an existing name, including case and surrounding-whitespace differences
 - Persisting and retrieving multiple Places with distinct names
@@ -172,7 +209,7 @@ Loyalty points, digital stamp cards, and discount vouchers are secondary to the 
 
 ## Known limitations
 
-Place has a name, type, and address with coordinates, but no relationships or HTTP endpoints yet. The remaining restaurant-specific models, orders, rewards, and client applications are also pending. Identity role support is registered, but provider-management authorization and safe administrator assignment still need implementation. Logout coverage and a cookie/CSRF strategy are needed before browser-based writes.
+Menus can only be created directly in the database or by the development seed; management endpoints follow in BS-014. Carts still hold products without options until BS-009. Orders, rewards and client applications are pending. PlaceManagers are not yet linked to specific places, so only Admins can manage places. Logout coverage and a cookie/CSRF strategy are needed before browser-based writes. An unhandled exception returns a generic Problem Details 500, but no automated test triggers that path yet. Creating the development administrator from configuration is checked manually, not by a test.
 
 Cart tests still use explicit product IDs for controlled fixtures. The product initialization test verifies the current seeding-and-insertion flow after all migrations; it does not separately reproduce the historical sequence repair against a pre-repair database.
 

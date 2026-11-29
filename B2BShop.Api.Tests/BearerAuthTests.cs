@@ -76,6 +76,8 @@ public class BearerAuthTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "not-an-access-token");
         using var me = await client.GetAsync("/api/auth/me");
         Assert.Equal(HttpStatusCode.Unauthorized, me.StatusCode);
+        // Even responses produced by the auth middleware use Problem Details (BS-002).
+        Assert.Equal("application/problem+json", me.Content.Headers.ContentType?.MediaType);
     }
 
     [Fact]
