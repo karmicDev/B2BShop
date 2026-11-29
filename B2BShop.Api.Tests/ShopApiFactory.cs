@@ -1,7 +1,10 @@
+using B2BShop.Api.Auth;
 using B2BShop.Api.Data;
 using B2BShop.Api.Models;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Authentication.BearerToken;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -54,9 +57,42 @@ public class ShopApiFactory : WebApplicationFactory<Program>
     /// <summary>
     /// Registers a user and returns a client that is logged in with a cookie.
     /// Call <see cref="InitializeDatabaseAsync"/> first so the schema exists.
+    /// With <paramref name="role"/>, the user is added to that role before logging in,
+    /// so the cookie contains the role claim.
     /// </summary>
     public async Task<HttpClient> CreateAuthenticatedClientAsync(
         string email = "buyer@example.com",
+        string password = "Learning-Shop-42!",
+        string? role = null)
+    {
+        var client = CreateClient();
+        var credentials = new { email, password };
+
+        using var registerResponse = await client.PostAsJsonAsync(
+            "/api/auth/register", credentials);
+        registerResponse.EnsureSuccessStatusCode();
+
+        if (role is not null)
+        {
+            await AddToRoleAsync(email, role);
+        }
+
+        using var loginResponse = await client.PostAsJsonAsync(
+            "/api/auth/login?useCookies=true", credentials);
+        loginResponse.EnsureSuccessStatusCode();
+
+        return client;
+    }
+
+    public Task<HttpClient> CreateAdminClientAsync(string email = "admin@example.com") =>
+        CreateAuthenticatedClientAsync(email, role: Roles.Admin);
+
+    /// <summary>
+    /// Registers a user, logs in with bearer tokens (as the iOS app does) and returns
+    /// the tokens. The returned client sends no credentials by itself.
+    /// </summary>
+    public async Task<(HttpClient Client, AccessTokenResponse Tokens)> CreateBearerClientAsync(
+        string email = "ios-user@example.com",
         string password = "Learning-Shop-42!")
     {
         var client = CreateClient();
@@ -66,11 +102,24 @@ public class ShopApiFactory : WebApplicationFactory<Program>
             "/api/auth/register", credentials);
         registerResponse.EnsureSuccessStatusCode();
 
-        using var loginResponse = await client.PostAsJsonAsync(
-            "/api/auth/login?useCookies=true", credentials);
+        using var loginResponse = await client.PostAsJsonAsync("/api/auth/login", credentials);
         loginResponse.EnsureSuccessStatusCode();
 
-        return client;
+        var tokens = await loginResponse.Content.ReadFromJsonAsync<AccessTokenResponse>();
+        return (client, tokens!);
+    }
+
+    private async Task AddToRoleAsync(string email, string role)
+    {
+        using var scope = Services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var user = await userManager.FindByEmailAsync(email)
+                   ?? throw new InvalidOperationException($"User {email} not found.");
+        var result = await userManager.AddToRoleAsync(user, role);
+        if (!result.Succeeded)
+        {
+            throw new InvalidOperationException(string.Join(", ", result.Errors.Select(e => e.Description)));
+        }
     }
 
     public override async ValueTask DisposeAsync()

@@ -1,5 +1,7 @@
 using B2BShop.Api.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Identity;
+using AppRoles = B2BShop.Api.Auth.Roles;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 
 namespace B2BShop.Api.Data;
@@ -21,6 +23,23 @@ public class ShopDbContext : IdentityDbContext<ApplicationUser>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        // Roles are fixed data, not created through the API. Stable IDs and stamps
+        // keep the migration deterministic.
+        modelBuilder.Entity<IdentityRole>().HasData(
+            new IdentityRole
+            {
+                Id = AppRoles.AdminId,
+                Name = AppRoles.Admin,
+                NormalizedName = AppRoles.Admin.ToUpperInvariant(),
+                ConcurrencyStamp = AppRoles.AdminId
+            },
+            new IdentityRole
+            {
+                Id = AppRoles.PlaceManagerId,
+                Name = AppRoles.PlaceManager,
+                NormalizedName = AppRoles.PlaceManager.ToUpperInvariant(),
+                ConcurrencyStamp = AppRoles.PlaceManagerId
+            });
         modelBuilder.Entity<CartItem>()
             .HasIndex(item => new { item.CartId, item.ProductId })
             .IsUnique();
