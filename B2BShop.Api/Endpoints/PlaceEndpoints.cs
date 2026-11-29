@@ -17,6 +17,11 @@ public static class PlaceEndpoints
                 ? Results.Ok(place)
                 : ApiProblems.NotFound("Place not found."));
 
+        group.MapGet("/{id:int}/menu", async (int id, MenuService service) =>
+            await service.GetMenuAsync(id) is { } menu
+                ? Results.Ok(menu)
+                : ApiProblems.NotFound("Place not found."));
+
         group.MapPost("/", async (CreatePlaceRequest request, PlaceService service) =>
                 await service.CreateAsync(request) switch
                 {

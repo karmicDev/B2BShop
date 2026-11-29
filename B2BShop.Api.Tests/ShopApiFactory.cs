@@ -41,6 +41,13 @@ public class ShopApiFactory : WebApplicationFactory<Program>
         });
     }
 
+    /// <summary>ID of the place that <see cref="InitializeDatabaseAsync"/> puts its products into.</summary>
+    public int TestPlaceId { get; private set; }
+
+    /// <summary>
+    /// Applies all migrations. Products passed in are put into a test place
+    /// ("Test Place", category "Test Category"), because every product needs a category.
+    /// </summary>
     public async Task InitializeDatabaseAsync(params Product[] products)
     {
         using var scope = Services.CreateScope();
@@ -50,7 +57,31 @@ public class ShopApiFactory : WebApplicationFactory<Program>
 
         await context.Database.MigrateAsync();
 
+        if (products.Length == 0)
+        {
+            return;
+        }
+
+        var place = new Place("Test Place", TestData.Address(), PlaceType.Restaurant);
+        var category = new MenuCategory(place, "Test Category");
+        context.Places.Add(place);
+        context.MenuCategories.Add(category);
+        foreach (var product in products)
+        {
+            product.AssignTo(category);
+        }
+
         context.Products.AddRange(products);
+        await context.SaveChangesAsync();
+        TestPlaceId = place.Id;
+    }
+
+    /// <summary>Runs code against the test database, e.g. to build a menu, and saves the changes.</summary>
+    public async Task SeedAsync(Action<ShopDbContext> seed)
+    {
+        using var scope = Services.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ShopDbContext>();
+        seed(context);
         await context.SaveChangesAsync();
     }
 

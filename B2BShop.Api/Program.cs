@@ -12,9 +12,9 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddDbContext<ShopDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("ShopDatabase")));
 
-builder.Services.AddScoped<ProductService>();
 builder.Services.AddScoped<CartService>();
 builder.Services.AddScoped<PlaceService>();
+builder.Services.AddScoped<MenuService>();
 
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -56,7 +56,6 @@ if (app.Environment.IsDevelopment())
 app.MapGet("/", () => "Hello World!").ExcludeFromDescription();
 
 app.MapAuthEndpoints();
-app.MapProductEndpoints();
 app.MapCartEndpoints();
 app.MapPlaceEndpoints();
 

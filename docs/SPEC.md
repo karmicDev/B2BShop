@@ -118,8 +118,8 @@ Errors: Problem Details. Documentation: built-in OpenAPI document at `/openapi/v
 | D1 | Basket | Server-side cart with configured lines | **Decided** (29.11.): backend must be complete, no client-side shortcut |
 | D2 | iOS auth | Bearer tokens, stored in Keychain | **Decided** |
 | D3 | iOS repo | Separate repository `B2BShop-iOS` | **Decided** |
-| D4 | Option groups | Owned by one product (not shared across products) | **OPEN** |
-| D5 | Existing global products | Migration moves them to a demo place; no global products afterwards | **OPEN** |
+| D4 | Option groups | Owned by one product (not shared across products) | **Decided** (29.11.) |
+| D5 | Existing global products | Migration moves them to a demo place; no global products afterwards | **Decided** (29.11.) |
 | D6 | Delivery radius | Checked at checkout using the place and delivery coordinates | **OPEN** |
 | D7 | B2B angle | Out of scope for now (no company accounts, no customer-specific prices) | **OPEN** |
 | D8 | Payment | Out of scope, orders are "pay on delivery" | **OPEN** |
