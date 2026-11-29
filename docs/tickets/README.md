@@ -21,4 +21,4 @@ Every ticket must also meet the Definition of Done in `AGENTS.md`, which include
 | BS-014 | Menu management endpoints for PlaceManager | L | |
 | BS-015 | Berlin demo seed data | S | |
 | BS-016 | Architecture overview (diagram, design decisions) for the README | S | |
-| BS-017 | Faster tests: one PostgreSQL container per test class with database reset (full suite takes ~8 min, CI limit is 15) | M | |
+| [BS-017](BS-017.md) | Faster tests: one PostgreSQL container, one database per test from a migrated template | M | done |

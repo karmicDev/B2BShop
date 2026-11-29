@@ -9,7 +9,7 @@ The backend comes first. Client apps (SwiftUI iOS, then web and Android) are pla
 ## Highlights
 
 - **Concurrency-safe cart:** quantity updates use optimistic concurrency with bounded retries, and a unique index prevents duplicate cart rows under parallel requests. Tests fire ten concurrent increments and decrements against a real database.
-- **Real database in tests:** 47 integration tests run against PostgreSQL 17 through Testcontainers, each with its own container, applying the actual EF Core migrations. 62 further unit tests cover domain rules such as option selection limits, name normalization and coordinate validation.
+- **Real database in tests, fast:** 50 integration tests run against PostgreSQL 17 through Testcontainers. One container serves the whole run; the migrations are applied once to a template database, and every test gets its own copy of it, so tests stay isolated and parallel. The full suite takes about 1.5 minutes. 62 unit tests cover domain rules such as option selection limits, name normalization and coordinate validation.
 - **Menus with option rules:** places have categories, products and option groups such as "Size: exactly one" or "Extras: up to three". A pure domain function validates a selection in a fixed, documented order, and the database backs the limits with a check constraint.
 - **Data-preserving migrations:** the menu migration moves products created before menus existed into a demo place instead of failing on the new required foreign key; a test runs it against a database at the earlier schema.
 - **Money as integer cents:** prices are stored as cent amounts and totals are calculated with long integers, so no floating-point rounding.
@@ -150,9 +150,9 @@ To run a single test:
 dotnet test B2BShop.Api.Tests --filter "FullyQualifiedName~CreateCart_CanBeRetrievedAsEmptyCart"
 ```
 
-Integration tests use WebApplicationFactory in the Testing environment and Testcontainers.PostgreSql with `postgres:17`. Each factory owns a separate container with its own database and dynamically assigned host port. PostgreSQL must be started before creating the HTTP client. The factory replaces the application's database registration, applies the actual migrations, and inserts only the data requested by the test. Asynchronous disposal shuts down the test API and removes the database container.
+Integration tests use WebApplicationFactory in the Testing environment and Testcontainers.PostgreSql with `postgres:17`. The first test starts one container for the whole run and applies all migrations to a template database. Each factory then creates its own database as a copy of that template (`CREATE DATABASE ... TEMPLATE`), so every test is isolated without paying for a container start or the migrations. Migration tests ask for an empty database instead. The database must be created before the HTTP client. The factory replaces the application's database registration and inserts only the data requested by the test. Disposal shuts down the test API and drops its database; Testcontainers removes the container when the test run ends.
 
-Tests do not use the Docker Compose development database, its password, or its data. Docker must be available, but the Compose PostgreSQL service does not need to be running for tests. Initial runs may download additional container images. A container per test case prioritizes isolation over speed; the most recent full-suite run passed all 109 cases in approximately 8 minutes. BS-017 will share one container per test class to bring this down.
+Tests do not use the Docker Compose development database, its password, or its data. Docker must be available, but the Compose PostgreSQL service does not need to be running for tests. Initial runs may download additional container images. The most recent full-suite run passed all 112 cases in 1 minute 37 seconds (before the shared container: 109 cases in almost 8 minutes).
 
 The Place and GeoLocation unit tests run without Docker. The Place cases cover trimmed/normalized construction, rejection of null or whitespace names, preservation of both names after a rejected rename, successful renaming, and construction with an address and type. The GeoLocation cases cover valid boundary coordinates and rejection of out-of-range, NaN and infinite values. Run all Place tests, including the two Docker-backed integration cases, with:
 
@@ -163,6 +163,8 @@ dotnet test B2BShop.Api.Tests --filter "FullyQualifiedName~PlaceTests"
 The full suite includes the AddPlaces migration. Place integration tests verify the PostgreSQL unique-violation code and the exact normalized-name index, confirm that a rejected duplicate leaves one stored provider, and reload three distinct providers to check their persisted names.
 
 Integration coverage includes:
+
+- The test infrastructure itself: every factory has its own database, template databases are fully migrated, empty databases have no migrations
 
 - The menu endpoint: sort order then name for categories and products, all product fields, unavailable products marked, empty categories omitted, no products of other places, an empty menu, option groups and choices in sort order, HTTP 404 for unknown places
 - Persisting all menu fields, dietary flags as a bit field, option groups and choices

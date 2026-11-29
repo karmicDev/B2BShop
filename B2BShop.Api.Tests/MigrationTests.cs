@@ -12,7 +12,7 @@ public class MigrationTests
     public async Task MenuMigration_MovesExistingProductsToDemoPlace()
     {
         await using var factory = new ShopApiFactory();
-        await factory.StartDatabaseAsync();
+        await factory.StartDatabaseAsync(migrated: false);
 
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ShopDbContext>();
