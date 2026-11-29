@@ -3,12 +3,11 @@ using System.Net.Http.Json;
 using B2BShop.Api.Contracts;
 using B2BShop.Api.Data;
 using B2BShop.Api.Models;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace B2BShop.Api.Tests;
-
-public record ApiError(string Error);
 
 public class CartTests
 {
@@ -137,10 +136,10 @@ public class CartTests
         // Assert
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
 
-        var error = await response.Content.ReadFromJsonAsync<ApiError>();
+        var error = await response.Content.ReadFromJsonAsync<ProblemDetails>();
 
         Assert.NotNull(error);
-        Assert.Equal("Cart not found.", error.Error);
+        Assert.Equal("Cart not found.", error.Detail);
     }
 
     [Fact]
@@ -166,9 +165,9 @@ public class CartTests
         
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         
-        var error = await response.Content.ReadFromJsonAsync<ApiError>();
+        var error = await response.Content.ReadFromJsonAsync<ProblemDetails>();
         Assert.NotNull(error);
-        Assert.Equal("Product not found.", error.Error);
+        Assert.Equal("Product not found.", error.Detail);
         
         using var getResponse = await client.GetAsync(location);
         Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
@@ -540,9 +539,9 @@ public class CartTests
         foreach (var response in new[] { set, increment, decrement, remove })
         {
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-            var error = await response.Content.ReadFromJsonAsync<ApiError>();
+            var error = await response.Content.ReadFromJsonAsync<ProblemDetails>();
             Assert.NotNull(error);
-            Assert.Equal("Cart not found.", error.Error);
+            Assert.Equal("Cart not found.", error.Detail);
         }
 
         using var ownerGet = await owner.GetAsync(location);

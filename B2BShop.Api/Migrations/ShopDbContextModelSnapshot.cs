@@ -17,7 +17,7 @@ namespace B2BShop.Api.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -203,6 +203,22 @@ namespace B2BShop.Api.Migrations
                         .HasDatabaseName("RoleNameIndex");
 
                     b.ToTable("AspNetRoles", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = "a1f0c3c2-5d1b-4e6e-9a51-0d0e3c1b7a01",
+                            ConcurrencyStamp = "a1f0c3c2-5d1b-4e6e-9a51-0d0e3c1b7a01",
+                            Name = "Admin",
+                            NormalizedName = "ADMIN"
+                        },
+                        new
+                        {
+                            Id = "b2e1d4d3-6e2c-4f7f-8b62-1e1f4d2c8b02",
+                            ConcurrencyStamp = "b2e1d4d3-6e2c-4f7f-8b62-1e1f4d2c8b02",
+                            Name = "PlaceManager",
+                            NormalizedName = "PLACEMANAGER"
+                        });
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
